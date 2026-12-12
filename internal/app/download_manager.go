@@ -173,14 +173,14 @@ func (dm *downloadManager) Queue(tr music.Track, quality string) {
 				if fi, err := os.Stat(it.Path); err == nil && fi.Size() > 0 {
 					dm.mu.Unlock()
 					dm.a.post(func() {
-						dm.a.toast = Tf("Already downloaded %s", tr.Name)
+						dm.a.toast.Set(Tf("Already downloaded %s", tr.Name))
 					})
 					return
 				}
 			} else if it.Status == DownloadActive || it.Status == DownloadQueued {
 				dm.mu.Unlock()
 				dm.a.post(func() {
-					dm.a.toast = Tf("Already downloading %s", tr.Name)
+					dm.a.toast.Set(Tf("Already downloading %s", tr.Name))
 				})
 				return
 			}
@@ -203,7 +203,7 @@ func (dm *downloadManager) Queue(tr music.Track, quality string) {
 	dm.mu.Unlock()
 
 	dm.a.post(func() {
-		dm.a.toast = Tf("Added %s to downloads", tr.Name)
+		dm.a.toast.Set(Tf("Added %s to downloads", tr.Name))
 		dm.a.redraw()
 	})
 
@@ -277,7 +277,7 @@ func (dm *downloadManager) downloadWorker(item *DownloadItem) {
 		dm.saveLocked()
 		dm.mu.Unlock()
 		a.post(func() {
-			a.toast = Tf("Download failed: %s", item.Track.Name)
+			a.toast.Set(Tf("Download failed: %s", item.Track.Name))
 		})
 		return
 	}
@@ -308,7 +308,7 @@ func (dm *downloadManager) downloadWorker(item *DownloadItem) {
 		if now.Sub(lastUIUpdate) >= 200*time.Millisecond {
 			lastUIUpdate = now
 			a.post(func() {
-				if a.route.page == pageDownloads {
+				if a.route.Peek().page == pageDownloads {
 					a.redraw()
 				}
 			})
@@ -330,7 +330,7 @@ func (dm *downloadManager) downloadWorker(item *DownloadItem) {
 		dm.saveLocked()
 		dm.mu.Unlock()
 		a.post(func() {
-			a.toast = Tf("Download failed: %s", item.Track.Name)
+			a.toast.Set(Tf("Download failed: %s", item.Track.Name))
 			a.redraw()
 		})
 		return
@@ -355,7 +355,7 @@ func (dm *downloadManager) downloadWorker(item *DownloadItem) {
 	dm.mu.Unlock()
 
 	a.post(func() {
-		a.toast = Tf("Downloaded %s", item.Track.Name)
+		a.toast.Set(Tf("Downloaded %s", item.Track.Name))
 		a.redraw()
 	})
 }

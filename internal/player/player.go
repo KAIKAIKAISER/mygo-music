@@ -47,6 +47,10 @@ type Player struct {
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
+
+	// OnState, if set, hears any change to the player's observable state,
+	// including queue, lyrics, shuffle, repeat, radio and pending seeks.
+	OnState func()
 	// CustomLyrics, if set, returns user-selected override lyrics for a track.
 	CustomLyrics func(source, id string) *music.Lyrics
 
@@ -87,6 +91,7 @@ type Player struct {
 	seeking bool
 	seekTo  time.Duration
 	seekGen int
+	posGen  int // incremented on every explicit seek or position jump
 
 	// remote is set while the current track is a PlaybackRemote source's,
 	// which plays it elsewhere: see remote.go.
@@ -131,11 +136,19 @@ func New(post func(func())) *Player {
 	return p
 }
 
+// stateChanged notifies OnState of any observable player state change.
+func (p *Player) stateChanged() {
+	if p.OnState != nil {
+		p.OnState()
+	}
+}
+
 // sync shows the system, and Changed, where playback is.
 func (p *Player) sync() {
 	if p.Changed != nil {
 		defer p.Changed()
 	}
+	defer p.stateChanged()
 	if p.track == nil {
 		mygo.NowPlaying.Clear()
 		return
@@ -169,6 +182,7 @@ func (p *Player) ended() {
 	if p.repeat == RepeatOne {
 		p.out.Seek(0)
 		p.out.Play()
+		p.stateChanged()
 		return
 	}
 	if p.at+1 >= len(p.order) && p.feed != nil {
@@ -254,6 +268,7 @@ func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
 	p.radio, p.feed = name, feed
 	p.refill()
+	p.stateChanged()
 }
 
 // EndRadio stops the radio playing: the song playing plays on, but the
@@ -278,7 +293,9 @@ func (p *Player) EndRadio() {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
 		p.sync()
+		return
 	}
+	p.stateChanged()
 }
 
 func (p *Player) endRadio() {
@@ -320,6 +337,7 @@ func (p *Player) refill() {
 func (p *Player) awaitFeed() {
 	p.awaiting = true
 	p.refill()
+	p.stateChanged()
 }
 
 // appendTracks adds tracks to the end of the queue, but those in it.
@@ -336,9 +354,11 @@ func (p *Player) appendTracks(tracks []music.Track) {
 			p.queue = append(p.queue, t)
 		}
 	}
+	p.stateChanged()
 }
 
-// shuffleOrder shuffles the order, with first first. If first < 0, all elements are shuffled.
+// shuffleOrder puts the order in a random one with first at its head, or
+// with any at its head when first is below 0.
 func (p *Player) shuffleOrder(first int) {
 	rand.Shuffle(len(p.order), func(i, j int) { p.order[i], p.order[j] = p.order[j], p.order[i] })
 	if first >= 0 {
@@ -371,22 +391,21 @@ func (p *Player) ToggleShuffle() {
 			p.at = cur
 		}
 	}
-	p.sync()
+	p.stateChanged()
 }
 
 func (p *Player) CycleRepeat() {
 	p.repeat = (p.repeat + 1) % 3
-	p.sync()
+	p.stateChanged()
 }
 
 // CycleMode cycles through the four standard playback modes:
-// 1. RepeatAll (列表循环) -> Shuffle (随机播放)
-// 2. Shuffle (随机播放)   -> RepeatOne (单曲循环)
-// 3. RepeatOne (单曲循环) -> RepeatOff (顺序播放)
-// 4. RepeatOff (顺序播放) -> RepeatAll (列表循环)
+// 1. RepeatAll -> Shuffle
+// 2. Shuffle   -> RepeatOne
+// 3. RepeatOne -> RepeatOff
+// 4. RepeatOff -> RepeatAll
 func (p *Player) CycleMode() {
 	if p.shuffle {
-		// Currently in Shuffle (随机播放) -> switch to RepeatOne (单曲循环)
 		p.shuffle = false
 		p.repeat = RepeatOne
 		if len(p.order) > 0 {
@@ -399,7 +418,6 @@ func (p *Player) CycleMode() {
 	} else {
 		switch p.repeat {
 		case RepeatAll:
-			// Currently in RepeatAll (列表循环) -> switch to Shuffle (随机播放)
 			p.shuffle = true
 			p.repeat = RepeatAll
 			if len(p.order) > 0 {
@@ -408,16 +426,14 @@ func (p *Player) CycleMode() {
 				p.at = 0
 			}
 		case RepeatOne:
-			// Currently in RepeatOne (单曲循环) -> switch to RepeatOff (顺序播放)
 			p.shuffle = false
 			p.repeat = RepeatOff
 		case RepeatOff:
-			// Currently in RepeatOff (顺序播放) -> switch to RepeatAll (列表循环)
 			p.shuffle = false
 			p.repeat = RepeatAll
 		}
 	}
-	p.sync()
+	p.stateChanged()
 }
 
 // Current returns the track playing or loading, or nil.
@@ -454,6 +470,7 @@ func (p *Player) Lyrics() ([]lyrics.Line, bool) { return p.lyrics, p.lyricsLoade
 // ApplyLyrics immediately sets the current track's lyrics and notifies listeners.
 func (p *Player) ApplyLyrics(lines []lyrics.Line) {
 	p.lyrics, p.lyricsLoaded = lines, true
+	p.stateChanged()
 	p.sync()
 }
 
@@ -469,6 +486,7 @@ func (p *Player) ReloadLyrics() {
 	p.lyrics = nil
 	p.lyricsLoaded = false
 	p.loadLyrics(p.gen, src, *p.track)
+	p.stateChanged()
 	p.sync()
 }
 
@@ -584,16 +602,21 @@ func (p *Player) TogglePlay() {
 // two it sends the system.
 const seekGap = 30 * time.Millisecond
 
+// SeekRev increments whenever playback position explicitly jumps (Seek/Hold).
+func (p *Player) SeekRev() int { return p.posGen }
+
 // Seek moves to t. Playing, it pauses and plays again around the jump,
 // which the audio player fades over a few milliseconds, rather than
 // cutting from one sound to the other with a click.
 func (p *Player) Seek(t time.Duration) {
+	p.posGen++
 	if p.remote != nil && p.remote.started {
 		p.remoteSeek(t)
 		return
 	}
 	if p.out == nil {
 		p.pending = t
+		p.stateChanged()
 		return
 	}
 	out := p.out
@@ -774,6 +797,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.recorded = ""
 	p.announce(&t, nil)
 	p.refill()
+	p.stateChanged()
 
 	p.loadCover(gen, &t)
 	p.loadLyrics(gen, src, t)
@@ -844,6 +868,7 @@ func (p *Player) loadCover(gen int, t *music.Track) {
 				p.post(func() {
 					if gen == p.gen {
 						t.Album.ImageURL = match.CoverURL
+						p.stateChanged()
 						p.sync()
 					}
 				})
@@ -898,6 +923,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 					p.post(func() {
 						if gen == p.gen {
 							t.Album.ImageURL = match.CoverURL
+							p.stateChanged()
 							p.sync()
 						}
 					})
@@ -924,6 +950,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 					p.post(func() {
 						if gen == p.gen {
 							t.Album.ImageURL = match.CoverURL
+							p.stateChanged()
 							p.sync()
 						}
 					})
@@ -935,6 +962,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 			if gen == p.gen {
 				p.lyrics = lines
 				p.lyricsLoaded = true
+				p.stateChanged()
 			}
 		})
 	}()

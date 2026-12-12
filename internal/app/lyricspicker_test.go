@@ -46,11 +46,11 @@ func TestLyricsPickerSearchPreviewApplyAndReset(t *testing.T) {
 
 	// Open picker -> auto-suggests clean query and searches
 	a.openLyricsPicker(&tr)
-	if !a.lyricsPick.open {
+	if !a.lyricsPick.open.Peek() {
 		t.Fatal("expected lyrics picker dialog to open")
 	}
-	if a.lyricsPick.query != "晴天 周杰伦" {
-		t.Fatalf("expected clean suggested query %q, got %q", "晴天 周杰伦", a.lyricsPick.query)
+	if a.lyricsPick.query.Peek() != "晴天 周杰伦" {
+		t.Fatalf("expected clean suggested query %q, got %q", "晴天 周杰伦", a.lyricsPick.query.Peek())
 	}
 	until(t, ch, func() bool { return !a.lyricsPick.searching && !a.lyricsPick.previewBusy })
 
@@ -69,7 +69,7 @@ func TestLyricsPickerSearchPreviewApplyAndReset(t *testing.T) {
 
 	// Apply selected lyric
 	a.applyPickedLyric()
-	if a.lyricsPick.open {
+	if a.lyricsPick.open.Peek() {
 		t.Fatal("expected picker dialog to close after apply")
 	}
 	lines, loaded := a.pl.Lyrics()
